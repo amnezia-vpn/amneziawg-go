@@ -7,6 +7,7 @@ package device
 
 import (
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -78,6 +79,14 @@ func (key NoisePublicKey) IsZero() bool {
 
 func (key NoisePublicKey) Equals(tar NoisePublicKey) bool {
 	return subtle.ConstantTimeCompare(key[:], tar[:]) == 1
+}
+
+// String returns an abbreviated base64 rendering of the public key, in the
+// same style as Peer.String(), so that logs can identify a key without
+// spilling the whole key material.
+func (key NoisePublicKey) String() string {
+	b64 := base64.StdEncoding.EncodeToString(key[:])
+	return "key(" + b64[0:4] + "…" + b64[39:43] + ")"
 }
 
 func (key *NoisePresharedKey) FromHex(src string) error {
