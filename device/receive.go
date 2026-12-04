@@ -602,6 +602,13 @@ func applyHash(dst, src, hash []byte) {
 	}
 }
 
+// isHandshakeType reports whether v falls in H1, H2 or H3.
+func (device *Device) isHandshakeType(v uint32) bool {
+	return device.headers.init.Load().Contains(v) ||
+		device.headers.response.Load().Contains(v) ||
+		device.headers.cookie.Load().Contains(v)
+}
+
 func (device *Device) DeterminePacketTypeAndPadding(packet []byte, typeHash []byte) (int, uint32, uint32) {
 	var headerBytes [4]byte
 	var padding uint32

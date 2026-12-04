@@ -545,6 +545,27 @@ func (peer *Peer) randomPaddingAddition(packetSize int) int {
 	return add
 }
 
+// handshakeSizedPadding returns the extra content padding that keeps a
+// transport message of datagramSize bytes off the exact sizes of the handshake
+// messages. Without RandomTrailers the receiver tests those sizes before
+// transport and reads the type at S1, S2 or S3, where a transport message
+// carries its receiver index, counter or ciphertext: a match drops it.
+func (device *Device) handshakeSizedPadding(datagramSize int) int {
+	if device.randomTrailers.Load() {
+		return 0
+	}
+	sizes := []int{
+		int(device.paddings.init.Load()) + MessageInitiationSize,
+		int(device.paddings.response.Load()) + MessageResponseSize,
+		int(device.paddings.cookie.Load()) + MessageCookieReplySize,
+	}
+	extra := 0
+	for slices.Contains(sizes, datagramSize+extra) {
+		extra += PaddingMultiple
+	}
+	return extra
+}
+
 func (device *Device) randomTrailer(packetSize int) int {
 	if !device.randomTrailers.Load() {
 		return -1
@@ -625,6 +646,7 @@ func (device *Device) RoutineEncryption(id int) {
 				// pad content to multiple of 16
 				paddingSize = calculatePaddingSize(len(elem.packet), mtu)
 			}
+			paddingSize += device.handshakeSizedPadding(packetSize + paddingSize)
 
 			// append trailing zeroes
 			oldLen := len(elem.packet)
