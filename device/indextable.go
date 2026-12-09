@@ -56,12 +56,22 @@ func (table *IndexTable) SwapIndexForKeypair(index uint32, keypair *Keypair) {
 }
 
 func (table *IndexTable) NewIndexForHandshake(peer *Peer, handshake *Handshake) (uint32, error) {
-	for {
+	for draws := 0; ; draws++ {
 		// generate random index
 
 		index, err := randUint32()
 		if err != nil {
 			return index, err
+		}
+
+		// Without RandomTrailers a transport message of a handshake message's
+		// exact size is classified by the type window at S1/S2/S3; at
+		// S2 = S4 + 4 that window is this index, the same in every message of
+		// the session. Never hand out an index that reads as H1-H3. Bounded
+		// so that ranges covering almost all of uint32 cannot stall the
+		// handshake; the sender-side padding in RoutineEncryption covers that.
+		if draws < 64 && peer.device.isHandshakeType(index) {
+			continue
 		}
 
 		// check if index used
