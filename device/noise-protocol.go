@@ -256,6 +256,7 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 	)
 
 	if msg.Type != MessageInitiationType {
+		device.log.Verbosef("ConsumeMessageInitiation: unexpected message type %d", msg.Type)
 		return nil
 	}
 
@@ -271,12 +272,14 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 	var key [chacha20poly1305.KeySize]byte
 	ss, err := device.staticIdentity.privateKey.sharedSecret(msg.Ephemeral)
 	if err != nil {
+		device.log.Verbosef("ConsumeMessageInitiation: ephemeral shared secret failed: %v", err)
 		return nil
 	}
 	KDF2(&chainKey, &key, chainKey[:], ss[:])
 	aead, _ := chacha20poly1305.New(key[:])
 	_, err = aead.Open(peerPK[:0], ZeroNonce[:], msg.Static[:], hash[:])
 	if err != nil {
+		device.log.Verbosef("ConsumeMessageInitiation: static key decrypt failed: %v", err)
 		return nil
 	}
 	mixHash(&hash, &hash, msg.Static[:])
@@ -285,6 +288,7 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 
 	peer := device.LookupPeer(peerPK)
 	if peer == nil || !peer.isRunning.Load() {
+		device.log.Verbosef("ConsumeMessageInitiation: unknown or stopped peer %v", peerPK)
 		return nil
 	}
 
@@ -298,6 +302,7 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 
 	if isZero(handshake.precomputedStaticStatic[:]) {
 		handshake.mutex.RUnlock()
+		device.log.Verbosef("%v - ConsumeMessageInitiation: no precomputed static-static", peer)
 		return nil
 	}
 	KDF2(
@@ -310,6 +315,7 @@ func (device *Device) ConsumeMessageInitiation(msg *MessageInitiation) *Peer {
 	_, err = aead.Open(timestamp[:0], ZeroNonce[:], msg.Timestamp[:], hash[:])
 	if err != nil {
 		handshake.mutex.RUnlock()
+		device.log.Verbosef("%v - ConsumeMessageInitiation: timestamp decrypt failed: %v", peer, err)
 		return nil
 	}
 	mixHash(&hash, &hash, msg.Timestamp[:])
