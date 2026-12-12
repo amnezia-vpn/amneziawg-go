@@ -32,6 +32,7 @@ var (
 type StdNetBind struct {
 	mu            sync.Mutex // protects all fields except as specified
 	ipv4          *net.UDPConn
+	ipv4Address   netip.Addr
 	ipv6          *net.UDPConn
 	ipv4PC        *ipv4.PacketConn // will be nil on non-Linux
 	ipv6PC        *ipv6.PacketConn // will be nil on non-Linux
@@ -49,7 +50,22 @@ type StdNetBind struct {
 }
 
 func NewStdNetBind() Bind {
+	return newStdNetBind(netip.Addr{})
+}
+
+// NewStdNetBindWithIPv4Address binds the IPv4 listener to a concrete local
+// unicast address. The address is retained across Close and Open calls.
+// IPv6 keeps its default wildcard listener.
+func NewStdNetBindWithIPv4Address(address netip.Addr) (Bind, error) {
+	if !address.Is4() || address.IsUnspecified() || address.IsMulticast() || address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return nil, errors.New("IPv4 listener requires a concrete unicast IPv4 address")
+	}
+	return newStdNetBind(address), nil
+}
+
+func newStdNetBind(address netip.Addr) *StdNetBind {
 	return &StdNetBind{
+		ipv4Address: address,
 		udpAddrPool: sync.Pool{
 			New: func() any {
 				return &net.UDPAddr{
@@ -119,8 +135,8 @@ func (e *StdNetEndpoint) DstToString() string {
 	return e.AddrPort.String()
 }
 
-func listenNet(network string, port int) (*net.UDPConn, int, error) {
-	conn, err := listenConfig().ListenPacket(context.Background(), network, ":"+strconv.Itoa(port))
+func listenNet(network, host string, port int) (*net.UDPConn, int, error) {
+	conn, err := listenConfig().ListenPacket(context.Background(), network, net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -156,13 +172,17 @@ again:
 	var v4pc *ipv4.PacketConn
 	var v6pc *ipv6.PacketConn
 
-	v4conn, port, err = listenNet("udp4", port)
-	if err != nil && !errors.Is(err, syscall.EAFNOSUPPORT) {
+	host := ""
+	if s.ipv4Address.IsValid() {
+		host = s.ipv4Address.String()
+	}
+	v4conn, port, err = listenNet("udp4", host, port)
+	if err != nil && (s.ipv4Address.IsValid() || !errors.Is(err, syscall.EAFNOSUPPORT)) {
 		return nil, 0, err
 	}
 
 	// Listen on the same port as we're using for ipv4.
-	v6conn, port, err = listenNet("udp6", port)
+	v6conn, port, err = listenNet("udp6", "", port)
 	if uport == 0 && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
 		v4conn.Close()
 		tries++
