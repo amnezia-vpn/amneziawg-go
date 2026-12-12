@@ -8,7 +8,9 @@
 package main
 
 import (
+	"flag"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime"
@@ -33,7 +35,7 @@ const (
 )
 
 func printUsage() {
-	fmt.Printf("Usage: %s [-f/--foreground] INTERFACE-NAME\n", os.Args[0])
+	fmt.Printf("Usage: %s [-f/--foreground] [--bind-ipv4 ADDRESS] INTERFACE-NAME\n", os.Args[0])
 }
 
 func warning() {
@@ -63,33 +65,29 @@ func main() {
 		return
 	}
 
-	warning()
-
 	var foreground bool
-	var interfaceName string
-	if len(os.Args) < 2 || len(os.Args) > 3 {
+	bind := conn.NewDefaultBind()
+	flags := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	flags.Usage = printUsage
+	flags.BoolVar(&foreground, "f", false, "run in the foreground")
+	flags.BoolVar(&foreground, "foreground", false, "run in the foreground")
+	flags.Func("bind-ipv4", "bind the IPv4 listener to this local address", func(value string) error {
+		address, err := netip.ParseAddr(value)
+		if err != nil {
+			return err
+		}
+		bind, err = conn.NewStdNetBindWithIPv4Address(address)
+		return err
+	})
+	if err := flags.Parse(os.Args[1:]); err != nil {
+		os.Exit(ExitSetupFailed)
+	}
+	if flags.NArg() != 1 || flags.Arg(0) == "" {
 		printUsage()
-		return
+		os.Exit(ExitSetupFailed)
 	}
-
-	switch os.Args[1] {
-
-	case "-f", "--foreground":
-		foreground = true
-		if len(os.Args) != 3 {
-			printUsage()
-			return
-		}
-		interfaceName = os.Args[2]
-
-	default:
-		foreground = false
-		if len(os.Args) != 2 {
-			printUsage()
-			return
-		}
-		interfaceName = os.Args[1]
-	}
+	interfaceName := flags.Arg(0)
+	warning()
 
 	if !foreground {
 		foreground = os.Getenv(ENV_WG_PROCESS_FOREGROUND) == "1"
@@ -222,7 +220,7 @@ func main() {
 		return
 	}
 
-	device := device.NewDevice(tdev, conn.NewDefaultBind(), logger)
+	device := device.NewDevice(tdev, bind, logger)
 
 	logger.Verbosef("Device started")
 
