@@ -1,6 +1,7 @@
 package conn
 
 import (
+	"bytes"
 	"encoding/binary"
 	"net"
 	"testing"
@@ -134,12 +135,12 @@ func Test_splitCoalescedMessages(t *testing.T) {
 		msg := ipv6.Message{
 			Buffers: [][]byte{make([]byte, 1<<16-1)},
 			N:       n,
-			OOB:     make([]byte, 2),
+			OOB:     make([]byte, 3),
+			NN:      3,
 		}
+		// Bytes 0-1 hold the GSO size, byte 2 stands in for the
+		// per-packet control data (IP_PKTINFO) and is set per message.
 		binary.LittleEndian.PutUint16(msg.OOB, uint16(gso))
-		if gso > 0 {
-			msg.NN = 2
-		}
 		return msg
 	}
 
@@ -149,6 +150,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 		firstMsgAt  int
 		wantNumEval int
 		wantMsgLens []int
+		wantOOBFrom []int // source message of each evaluated message
 		wantErr     bool
 	}{
 		{
@@ -162,6 +164,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 3,
 			wantMsgLens: []int{1, 1, 1, 0},
+			wantOOBFrom: []int{2, 2, 2},
 			wantErr:     false,
 		},
 		{
@@ -175,6 +178,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 1,
 			wantMsgLens: []int{1, 0, 0, 0},
+			wantOOBFrom: []int{2},
 			wantErr:     false,
 		},
 		{
@@ -188,6 +192,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 2,
 			wantMsgLens: []int{1, 1, 0, 0},
+			wantOOBFrom: []int{2, 3},
 			wantErr:     false,
 		},
 		{
@@ -201,6 +206,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 4,
 			wantMsgLens: []int{1, 1, 1, 1},
+			wantOOBFrom: []int{2, 3, 3, 3},
 			wantErr:     false,
 		},
 		{
@@ -214,6 +220,7 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 4,
 			wantMsgLens: []int{1, 1, 1, 1},
+			wantOOBFrom: []int{2, 2, 3, 3},
 			wantErr:     false,
 		},
 		{
@@ -227,12 +234,18 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			firstMsgAt:  2,
 			wantNumEval: 4,
 			wantMsgLens: []int{1, 1, 1, 1},
+			wantOOBFrom: []int{2, 3, 3, 3},
 			wantErr:     true,
 		},
 	}
 
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
+			oobs := make([][]byte, len(tt.msgs))
+			for i := range tt.msgs {
+				tt.msgs[i].OOB[2] = byte(i)
+				oobs[i] = append([]byte(nil), tt.msgs[i].OOB[:tt.msgs[i].NN]...)
+			}
 			got, err := splitCoalescedMessages(tt.msgs, 2, mockGetGSOSize)
 			if err != nil && !tt.wantErr {
 				t.Fatalf("err: %v", err)
@@ -243,6 +256,11 @@ func Test_splitCoalescedMessages(t *testing.T) {
 			for i, msg := range tt.msgs {
 				if msg.N != tt.wantMsgLens[i] {
 					t.Fatalf("msg[%d].N: %d want: %d", i, msg.N, tt.wantMsgLens[i])
+				}
+			}
+			for i, src := range tt.wantOOBFrom {
+				if oob := tt.msgs[i].OOB[:tt.msgs[i].NN]; !bytes.Equal(oob, oobs[src]) {
+					t.Fatalf("msg[%d] control data: %v want: %v (msg[%d])", i, oob, oobs[src], src)
 				}
 			}
 		})
