@@ -526,6 +526,13 @@ func splitCoalescedMessages(msgs []ipv6.Message, firstMsgAt int, getGSO getGSOFu
 			copied := copy(msgs[n].Buffers[0], msg.Buffers[0][start:end])
 			msgs[n].N = copied
 			msgs[n].Addr = msg.Addr
+			if n != i {
+				// Each split packet keeps the control data of the
+				// coalesced read: its IP_PKTINFO is the local address
+				// to reply from.
+				msgs[n].OOB = append(msgs[n].OOB[:0], msg.OOB[:msg.NN]...)
+				msgs[n].NN = msg.NN
+			}
 			start = end
 			end += gsoSize
 			if end > msg.N {
