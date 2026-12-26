@@ -550,8 +550,16 @@ func (peer *Peer) randomPaddingAddition(packetSize int) int {
 	return add
 }
 
+func (device *Device) pickTransportType() uint32 {
+	header := device.headers.transport.Load()
+	if device.randomTrailers.Load() == RandomTrailersAll {
+		return header.PickBlock(DataTrailerBlock)
+	}
+	return header.PickOne()
+}
+
 func (device *Device) randomTrailer(packetSize int) int {
-	if !device.randomTrailers.Load() {
+	if device.randomTrailers.Load() == RandomTrailersOff {
 		return -1
 	}
 
@@ -562,7 +570,7 @@ func (device *Device) randomTrailer(packetSize int) int {
 }
 
 func (peer *Peer) randomTrailer(packetSize int) int {
-	if !peer.device.randomTrailers.Load() {
+	if peer.device.randomTrailers.Load() == RandomTrailersOff {
 		return -1
 	}
 
@@ -615,7 +623,7 @@ func (device *Device) RoutineEncryption(id int) {
 			fieldReceiver := header[4:8]
 			fieldNonce := header[8:16]
 
-			binary.LittleEndian.PutUint32(fieldType, device.headers.transport.Load().PickOne())
+			binary.LittleEndian.PutUint32(fieldType, device.pickTransportType())
 			binary.LittleEndian.PutUint32(fieldReceiver, elem.keypair.remoteIndex)
 			binary.LittleEndian.PutUint64(fieldNonce, elem.nonce)
 

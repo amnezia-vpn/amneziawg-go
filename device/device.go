@@ -127,7 +127,7 @@ type Device struct {
 		maxHandshakeAttemps AtomicUintRange
 	}
 
-	randomTrailers atomic.Bool
+	randomTrailers atomic.Uint32
 	disableCookies atomic.Bool
 }
 

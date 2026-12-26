@@ -186,7 +186,7 @@ func (device *Device) IpcGetOperation(w io.Writer) error {
 		if rang := device.timings.maxHandshakeAttemps.Load(); !rang.IsZero() {
 			sendf("max_handshake_attempts=%s", rang.ToString())
 		}
-		boolf("random_trailers", device.randomTrailers.Load())
+		sendf("random_trailers=%d", device.randomTrailers.Load())
 		boolf("disable_cookies", device.disableCookies.Load())
 
 		for _, peer := range device.peers.keyMap {
@@ -535,12 +535,18 @@ func (device *Device) handleDeviceLine(ipcDev *ipcSetDevice, key, value string) 
 		device.timings.maxHandshakeAttemps.Store(rang)
 
 	case "random_trailers":
+		if value == strconv.Itoa(RandomTrailersAll) {
+			ipcDev.randomTrailers = RandomTrailersAll
+			break
+		}
 		val, err := strconv.ParseBool(value)
 		if err != nil {
 			return ipcErrorf(ipc.IpcErrorInvalid, "failed to parse random trailers: %w", err)
 		}
-		device.log.Verbosef("UAPI: Updating random trailers")
-		device.randomTrailers.Store(val)
+		ipcDev.randomTrailers = RandomTrailersOff
+		if val {
+			ipcDev.randomTrailers = RandomTrailersHandshakes
+		}
 
 	case "disable_cookies":
 		val, err := strconv.ParseBool(value)
@@ -831,6 +837,7 @@ type ipcSetDevice struct {
 		count uint32
 	}
 	headerProtectionKey HeaderCipherKey
+	randomTrailers      uint32
 }
 
 func (d *ipcSetDevice) fromDevice(device *Device) {
@@ -852,6 +859,7 @@ func (d *ipcSetDevice) fromDevice(device *Device) {
 	d.junk.count = device.junk.count.Load()
 
 	d.headerProtectionKey = device.headerProtection.key
+	d.randomTrailers = device.randomTrailers.Load()
 }
 
 func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
@@ -881,6 +889,10 @@ func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
 
 	device.log.Verbosef("UAPI: Updating h4 padding")
 	device.headers.transport.Store(d.headers.transport)
+
+	if d.randomTrailers == RandomTrailersAll && d.headerProtectionKey.IsZero() {
+		return errors.New("random trailers on transport packets require header protection")
+	}
 
 	if !d.headerProtectionKey.IsZero() {
 		paddings := []uint32{d.paddings.init, d.paddings.response, d.paddings.cookie, d.paddings.transport}
@@ -918,6 +930,9 @@ func (d *ipcSetDevice) mergeWithDevice(device *Device) error {
 
 	device.log.Verbosef("UAPI: Updating header protection key")
 	device.headerProtection.key = d.headerProtectionKey
+
+	device.log.Verbosef("UAPI: Updating random trailers")
+	device.randomTrailers.Store(d.randomTrailers)
 
 	return nil
 }

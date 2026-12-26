@@ -25,6 +25,13 @@ const (
 	HandshakeInitationRate  = time.Second / 50
 	PaddingMultiple         = 16
 	DefaultUdpWindow        = 500
+	DataTrailerBlock        = 2048
+)
+
+const (
+	RandomTrailersOff = iota
+	RandomTrailersHandshakes
+	RandomTrailersAll
 )
 
 const (

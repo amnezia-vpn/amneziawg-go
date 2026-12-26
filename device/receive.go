@@ -157,9 +157,7 @@ func (device *Device) RoutineReceiveIncoming(
 			msgSize, msgType, padding := device.DeterminePacketTypeAndPadding(packet, typeHash)
 
 			packet = packet[padding:]
-			if msgType != MessageTransportType {
-				packet = packet[:msgSize]
-			}
+			packet = packet[:msgSize]
 
 			if cip != nil {
 				applyHash(packet[:4], packet[:4], typeHash)
@@ -609,7 +607,8 @@ func (device *Device) DeterminePacketTypeAndPadding(packet []byte, typeHash []by
 	var expectedSize int
 
 	size := len(packet)
-	randomTrailers := device.randomTrailers.Load()
+	trailersMode := device.randomTrailers.Load()
+	randomTrailers := trailersMode != RandomTrailersOff
 
 	padding = device.paddings.init.Load()
 	header = device.headers.init.Load()
@@ -650,8 +649,13 @@ func (device *Device) DeterminePacketTypeAndPadding(packet []byte, typeHash []by
 
 	if size >= expectedSize {
 		applyHash(headerBytes[:], packet[padding:padding+4], typeHash)
-		if header.Contains(binary.LittleEndian.Uint32(headerBytes[:])) {
-			return MessageTransportSize, MessageTransportType, padding
+		msgType := binary.LittleEndian.Uint32(headerBytes[:])
+		trailerSize := 0
+		if trailersMode == RandomTrailersAll {
+			trailerSize = int((msgType - header.Lo()) % DataTrailerBlock)
+		}
+		if header.Contains(msgType) && size-trailerSize >= expectedSize {
+			return size - int(padding) - trailerSize, MessageTransportType, padding
 		}
 	}
 

@@ -71,8 +71,10 @@ Appends a random amount of bytes to the end of each packet. For handshake packet
 
 ```
 [Device]
-+ RandomTrailers: bool - server-side # enables random trailers on packets
++ RandomTrailers: off, on, all - server-side # enables random trailers on packets
 ```
+
+`all` additionally accepts a trailer placed after the encrypted payload of a transport packet, for senders that hold no session keys (proxies in front of a stock WireGuard client). `H4` is read as blocks of 2048 values: the offset of the type within its block is the trailer length, and the start of a block means no trailer. The type is hidden by header protection, so `all` requires `HeaderProtectionKey`. Set `H4` to a range of 2048 values or more; with exactly 2048 values, peers that still have `H4` equal to the first value of the range keep working in both directions.
 
 > [!TIP]
 > Because packet sizes become random, use the same values for `S1`-`S4` to reduce the risk of misdetecting the packet type.
