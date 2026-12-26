@@ -144,6 +144,11 @@ func (r UintRange) PickOne() uint32 {
 	return lo + fastrandn(hi-lo+1)
 }
 
+func (r UintRange) PickBlock(block uint32) uint32 {
+	lo, hi := uint32(r), uint32(r>>32)
+	return lo + fastrandn((hi-lo)/block+1)*block
+}
+
 func (r UintRange) ToString() string {
 	lo, hi := uint32(r), uint32(r>>32)
 
