@@ -77,6 +77,10 @@ func (device *Device) RoutineReceiveIncoming(
 	recv conn.ReceiveFunc,
 ) {
 	recvName := recv.PrettyName()
+	// The bind this routine reads from. BindUpdate starts the routine right
+	// after opening the bind; if the bind is closed before this load, recv
+	// returns net.ErrClosed and the generation is never used.
+	generation := device.net.generation.Load()
 	defer func() {
 		device.log.Verbosef("Routine: receive incoming %s - stopped", recvName)
 		device.queue.decryption.wg.Done()
@@ -121,6 +125,8 @@ func (device *Device) RoutineReceiveIncoming(
 			}
 			device.log.Verbosef("Failed to receive %s packet: %v", recvName, err)
 			if neterr, ok := err.(net.Error); ok && !neterr.Temporary() {
+				device.log.Errorf("Receive %s stopped on %v; reopening the UDP bind", recvName, err)
+				device.rebindAfterReceiveFailure(generation)
 				return
 			}
 			if deathSpiral < 10 {
@@ -128,6 +134,8 @@ func (device *Device) RoutineReceiveIncoming(
 				time.Sleep(time.Second / 3)
 				continue
 			}
+			device.log.Errorf("Receive %s stopped after repeated errors (%v); reopening the UDP bind", recvName, err)
+			device.rebindAfterReceiveFailure(generation)
 			return
 		}
 		deathSpiral = 0
