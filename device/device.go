@@ -45,6 +45,12 @@ type Device struct {
 		port          uint16 // listening port
 		fwmark        uint32 // mark value (0 = disabled)
 		brokenRoaming bool
+		// generation changes every time the bind is closed, so a receive
+		// routine can tell whether its bind is still the current one.
+		generation atomic.Uint64
+		// lastRecoveryRebind is when a failed receive routine last reopened
+		// the bind. Guarded by the net mutex.
+		lastRecoveryRebind time.Time
 	}
 
 	staticIdentity struct {
@@ -479,6 +485,7 @@ func (device *Device) SendKeepalivesToPeersWithCurrentKeypair() {
 func closeBindLocked(device *Device) error {
 	var err error
 	netc := &device.net
+	netc.generation.Add(1)
 	if netc.netlinkCancel != nil {
 		netc.netlinkCancel.Cancel()
 	}
@@ -525,7 +532,12 @@ func (device *Device) BindSetMark(mark uint32) error {
 func (device *Device) BindUpdate() error {
 	device.net.Lock()
 	defer device.net.Unlock()
+	return device.bindUpdateLocked()
+}
 
+// bindUpdateLocked closes the current sockets and, if the device is up, opens
+// new ones and starts their receive routines. The caller must hold the net mutex.
+func (device *Device) bindUpdateLocked() error {
 	// close existing sockets
 	if err := closeBindLocked(device); err != nil {
 		return err
@@ -580,6 +592,41 @@ func (device *Device) BindUpdate() error {
 
 	device.log.Verbosef("UDP bind has been updated")
 	return nil
+}
+
+// recoveryRebindInterval is the shortest time between two rebinds started by
+// rebindAfterReceiveFailure, so a socket that fails right after it is reopened
+// does not turn into a busy loop.
+var recoveryRebindInterval = 5 * time.Second
+
+// rebindAfterReceiveFailure reopens the sockets after a receive routine of
+// bind generation gen stopped on an error other than net.ErrClosed. Sending
+// does not depend on the receive routines, so without this the device keeps
+// sending handshake initiations but never reads a reply again, until something
+// outside the device happens to call BindUpdate.
+func (device *Device) rebindAfterReceiveFailure(gen uint64) {
+	go func() {
+		for {
+			device.net.Lock()
+			// Skip when the device went down or the bind was already replaced.
+			if !device.isUp() || device.net.generation.Load() != gen {
+				device.net.Unlock()
+				return
+			}
+			if wait := recoveryRebindInterval - time.Since(device.net.lastRecoveryRebind); wait > 0 {
+				device.net.Unlock()
+				time.Sleep(wait)
+				continue
+			}
+			device.net.lastRecoveryRebind = time.Now()
+			err := device.bindUpdateLocked()
+			device.net.Unlock()
+			if err != nil {
+				device.log.Errorf("Unable to reopen the UDP bind after a receive failure: %v", err)
+			}
+			return
+		}
+	}()
 }
 
 func (device *Device) BindClose() error {
