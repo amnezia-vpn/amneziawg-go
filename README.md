@@ -32,9 +32,10 @@ $ amneziawg-go --bind-ipv4 192.0.2.1 wg0
 The address must be a concrete unicast IPv4 literal available locally. The socket
 retains exclusive ownership of that address and port, leaving other IPv4 addresses
 on the same port available to other applications. The address is preserved when the
-process forks into the background and when the listen port is changed. IPv6 keeps
-its default wildcard listener. Without this option, IPv4 also uses the wildcard
-listener.
+process forks into the background and when the listen port is changed. When
+available, IPv6 keeps its default wildcard listener. On IPv4-only hosts, the
+daemon reports the bound IPv4 port through the UAPI. Without this option, IPv4
+also uses the wildcard listener.
 
 When an interface is running, you may use [`amneziawg-tools `](https://github.com/amnezia-vpn/amneziawg-tools) to configure it, as well as the usual `ip(8)` and `ifconfig(8)` commands.
 

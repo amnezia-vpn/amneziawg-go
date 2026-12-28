@@ -138,7 +138,8 @@ func (e *StdNetEndpoint) DstToString() string {
 func listenNet(network, host string, port int) (*net.UDPConn, int, error) {
 	conn, err := listenConfig().ListenPacket(context.Background(), network, net.JoinHostPort(host, strconv.Itoa(port)))
 	if err != nil {
-		return nil, 0, err
+		// Open reuses this port when one address family is unavailable.
+		return nil, port, err
 	}
 
 	// Retrieve port.
@@ -183,13 +184,14 @@ again:
 
 	// Listen on the same port as we're using for ipv4.
 	v6conn, port, err = listenNet("udp6", "", port)
-	if uport == 0 && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
-		v4conn.Close()
-		tries++
-		goto again
-	}
 	if err != nil && !errors.Is(err, syscall.EAFNOSUPPORT) {
-		v4conn.Close()
+		if v4conn != nil {
+			v4conn.Close()
+		}
+		if uport == 0 && errors.Is(err, syscall.EADDRINUSE) && tries < 100 {
+			tries++
+			goto again
+		}
 		return nil, 0, err
 	}
 	var fns []ReceiveFunc

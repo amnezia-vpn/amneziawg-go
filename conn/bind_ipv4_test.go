@@ -125,14 +125,52 @@ func TestStdNetBindIPv4AddressFailedOpen(t *testing.T) {
 	}
 }
 
-func TestStdNetBindDefaultIPv4Address(t *testing.T) {
+func TestStdNetBindDefaultAddress(t *testing.T) {
 	bind := NewStdNetBind().(*StdNetBind)
 	defer bind.Close()
-	if _, _, err := bind.Open(0); err != nil {
+	_, port, err := bind.Open(0)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if local := bind.ipv4.LocalAddr().(*net.UDPAddr); !local.IP.IsUnspecified() {
-		t.Fatalf("default IPv4 listener is not wildcard: %v", local)
+	for _, c := range []*net.UDPConn{bind.ipv4, bind.ipv6} {
+		if c == nil {
+			continue
+		}
+		local := c.LocalAddr().(*net.UDPAddr)
+		if !local.IP.IsUnspecified() || local.Port != int(port) {
+			t.Fatalf("default listener = %v, reported port = %d", local, port)
+		}
+	}
+}
+
+func TestStdNetBindIPv6PortInUse(t *testing.T) {
+	blocker, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6unspecified})
+	if errors.Is(err, syscall.EAFNOSUPPORT) {
+		t.Skip("IPv6 is unavailable")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+
+	bind := NewStdNetBind()
+	defer bind.Close()
+	port := uint16(blocker.LocalAddr().(*net.UDPAddr).Port)
+	if _, _, err := bind.Open(port); err == nil {
+		t.Fatal("opened an occupied IPv6 port")
+	}
+}
+
+func TestListenNetPreservesPortOnFailure(t *testing.T) {
+	// An IPv4 literal makes the second listen fail even on dual-stack hosts.
+	const port = 51820
+	c, got, err := listenNet("udp6", "127.0.0.1", port)
+	if err == nil {
+		c.Close()
+		t.Fatal("udp6 accepted an IPv4 address")
+	}
+	if got != port {
+		t.Fatalf("port after failed listen = %d, want %d", got, port)
 	}
 }
 
