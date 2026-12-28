@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/amnezia-vpn/amneziawg-go/v3/device"
 	"github.com/goccy/go-yaml"
 	"golang.getoutline.org/sdk/transport"
 	"golang.getoutline.org/sdk/x/mobileproxy"
@@ -48,12 +49,31 @@ type DeviceConfig struct {
 	Peers                  []PeerConfig `yaml:"peers,omitempty"`
 }
 
+// RelayPath must retain the spelling of the hex bytes. The SDK has already
+// converted an unquoted YAML number to a numeric value before we see it.
+type RelayPath string
+
+func (path *RelayPath) UnmarshalYAML(unmarshal func(any) error) error {
+	var value any
+	if err := unmarshal(&value); err != nil {
+		return err
+	}
+	s, ok := value.(string)
+	if !ok {
+		return fmt.Errorf("relay_path must be a quoted hexadecimal string")
+	}
+	*path = RelayPath(s)
+	return nil
+}
+
 type PeerConfig struct {
-	PublicKey                   string   `yaml:"public_key"`
-	PresharedKey                string   `yaml:"preshared_key,omitempty"`
-	Endpoint                    string   `yaml:"endpoint"`
-	AllowedIPs                  []string `yaml:"allowed_ips"`
-	PersistentKeepaliveInterval uint16   `yaml:"persistent_keepalive_interval,omitempty"`
+	PublicKey                   string    `yaml:"public_key"`
+	PresharedKey                string    `yaml:"preshared_key,omitempty"`
+	RelayKey                    string    `yaml:"relay_key,omitempty"`
+	RelayPath                   RelayPath `yaml:"relay_path,omitempty"`
+	Endpoint                    string    `yaml:"endpoint"`
+	AllowedIPs                  []string  `yaml:"allowed_ips"`
+	PersistentKeepaliveInterval uint16    `yaml:"persistent_keepalive_interval,omitempty"`
 }
 
 func mapYamlToConfig(y smart.YAMLNode) (*DeviceConfig, error) {
@@ -182,11 +202,16 @@ func genIpcString(cfg *DeviceConfig) (string, error) {
 		b.WriteString(cfg.DisableCookies)
 	}
 
+	seenPeers := make(map[string]struct{}, len(cfg.Peers))
 	for _, peer := range cfg.Peers {
 		publicKeyBytes, err := base64.StdEncoding.DecodeString(peer.PublicKey)
 		if err != nil {
 			return "", fmt.Errorf("failed to decode public key: %v", err)
 		}
+		if _, exists := seenPeers[string(publicKeyBytes)]; exists {
+			return "", fmt.Errorf("duplicate peer public key")
+		}
+		seenPeers[string(publicKeyBytes)] = struct{}{}
 
 		b.WriteString("\npublic_key=")
 		b.WriteString(hex.EncodeToString(publicKeyBytes))
@@ -207,6 +232,23 @@ func genIpcString(cfg *DeviceConfig) (string, error) {
 
 			b.WriteString("\npreshared_key=")
 			b.WriteString(hex.EncodeToString(presharedKeyBytes))
+		}
+
+		if peer.RelayKey != "" {
+			key, err := base64.StdEncoding.Strict().DecodeString(peer.RelayKey)
+			if err != nil || len(key) != device.HeaderCipherKeySize || len(peer.RelayKey) != base64.StdEncoding.EncodedLen(len(key)) {
+				return "", fmt.Errorf("relay_key must be a Base64-encoded %d-byte key", device.HeaderCipherKeySize)
+			}
+			b.WriteString("\nrelay_key=")
+			b.WriteString(hex.EncodeToString(key))
+		}
+		if peer.RelayPath != "" {
+			path, err := hex.DecodeString(string(peer.RelayPath))
+			if err != nil || len(path) > device.RelayPathMax {
+				return "", fmt.Errorf("relay_path must be hex encoding up to %d bytes", device.RelayPathMax)
+			}
+			b.WriteString("\nrelay_path=")
+			b.WriteString(hex.EncodeToString(path))
 		}
 
 		if peer.PersistentKeepaliveInterval != 0 {
